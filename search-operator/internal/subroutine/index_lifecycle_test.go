@@ -104,7 +104,8 @@ func TestIndexLifecycleUpdatesExistingMapping(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			s := NewIndexLifecycleSubroutine(nil, client, "pm", tc.modelID)
+			models := opensearch.NewSemanticModelResolver(nil, opensearch.ModelRef{ID: tc.modelID}, opensearch.ModelRef{})
+			s := NewIndexLifecycleSubroutine(nil, client, "pm", models)
 			si := &pmsearchv1alpha1.SearchIndex{ObjectMeta: metav1.ObjectMeta{Name: "pm-org-components", Labels: map[string]string{searchIndexOrgClusterIDLabel: "org"}, Annotations: map[string]string{searchIndexOrgClusterIDAnnotation: "org"}}, Spec: pmsearchv1alpha1.SearchIndexSpec{OrganizationClusterID: "org", SemanticFields: []string{"spec.description"}, Paused: tc.paused}}
 			for range 2 {
 				_, opErr := s.Process(t.Context(), si)
