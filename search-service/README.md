@@ -191,7 +191,7 @@ Fill the values and run:
 
 ```sh
 go run . serve \
-  --kubeconfig ~/.kube/config \
+  --kubeconfig ~/kcp-kubeconfig \
   --is-local=true \
   --opensearch-url http://localhost:9200 \
   --openfga-grpc-addr localhost:8081
