@@ -154,22 +154,9 @@ func (s *IndexLifecycleSubroutine) Process(ctx context.Context, instance runtime
 		}
 	}
 
-	var models opensearch.SemanticModels
-	if len(searchIndex.Spec.SemanticFields) > 0 && s.semanticModels != nil {
-		// Retried: the models may still be registering or deploying.
-		models, err = s.semanticModels.Resolve(ctx)
-		if err != nil {
-			return ctrl.Result{}, errors.NewOperatorError(fmt.Errorf("failed to resolve semantic models for %q: %w", useIndexName, err), true, false)
-		}
-	}
-	mapping, err := opensearch.DefaultIndexMapping(opensearch.FieldMappings{
-		Default:      searchIndex.Spec.DefaultFields,
-		DefaultTypes: searchIndex.Spec.DefaultFieldTypes,
-		Semantic:     searchIndex.Spec.SemanticFields,
-		Filterable:   searchIndex.Spec.FilterableFields,
-	}, models)
-	if err != nil {
-		return ctrl.Result{}, errors.NewOperatorError(fmt.Errorf("failed to build index mapping for %q: %w", useIndexName, err), false, false)
+	mapping, opErr := s.indexMapping(ctx, searchIndex.Spec, useIndexName)
+	if opErr != nil {
+		return ctrl.Result{}, opErr
 	}
 
 	created := false
@@ -291,6 +278,30 @@ func (s *IndexLifecycleSubroutine) Finalize(ctx context.Context, instance runtim
 	}
 
 	return ctrl.Result{}, nil
+}
+
+// indexMapping resolves the semantic models and builds the index mapping for spec.
+func (s *IndexLifecycleSubroutine) indexMapping(ctx context.Context, spec pmsearchv1alpha1.SearchIndexSpec, indexName string) (string, errors.OperatorError) {
+	var models opensearch.SemanticModels
+	if len(spec.SemanticFields) > 0 && s.semanticModels != nil {
+		// Retried: the models may still be registering or deploying.
+		var err error
+		models, err = s.semanticModels.Resolve(ctx)
+		if err != nil {
+			return "", errors.NewOperatorError(fmt.Errorf("failed to resolve semantic models for %q: %w", indexName, err), true, false)
+		}
+	}
+	mapping, err := opensearch.DefaultIndexMapping(opensearch.FieldMappings{
+		Default:      spec.DefaultFields,
+		DefaultTypes: spec.DefaultFieldTypes,
+		Semantic:     spec.SemanticFields,
+		Filterable:   spec.FilterableFields,
+	}, models)
+	if err != nil {
+		return "", errors.NewOperatorError(fmt.Errorf("failed to build index mapping for %q: %w", indexName, err), false, false)
+	}
+
+	return mapping, nil
 }
 
 func (s *IndexLifecycleSubroutine) ensureSearchIndexMetadata(ctx context.Context, si *pmsearchv1alpha1.SearchIndex, orgClusterID string) error {
