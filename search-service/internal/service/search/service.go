@@ -216,30 +216,30 @@ func (s *Service) Search(ctx context.Context, req SearchRequest) (SearchResponse
 	)
 
 	if resource != "" {
-		indexRef, err := s.resolver.ResolveIndex(ctx, org, resource)
+		indexRefs, err := s.resolver.ResolveIndex(ctx, org, resource)
 		if err != nil {
 			log.Error().Err(err).Str("org", org).Str("resource", resource).Msg("failed to resolve search index")
 			return SearchResponse{}, backendErr(ErrSearchBackend, "resolve search index", err)
 		}
 
-		if err := validateFiltersAllowed(filters, indexRef.FilterableFields); err != nil {
+		allFilterable := unionFilterableFields(indexRefs)
+		if err := validateFiltersAllowed(filters, allFilterable); err != nil {
 			return SearchResponse{}, err
 		}
-		indexSortField, err = resolveSortField(sortField, resource, indexRef)
+		indexSortField, err = resolveSortFieldMulti(sortField, resource, indexRefs)
 		if err != nil {
 			return SearchResponse{}, err
 		}
 
-		indices = []string{indexRef.IndexName}
-		resourceByIndex = map[string]string{indexRef.IndexName: indexRef.Resource}
+		indices, resourceByIndex = indexLookup(indexRefs)
 		if len(req.Fields) > 0 {
-			exactFields, semanticFields, filterableSearchFields, err = dispatchFields(req.Fields, indexRef)
+			exactFields, semanticFields, filterableSearchFields, err = dispatchFieldsMultiIndex(req.Fields, indexRefs)
 			if err != nil {
 				return SearchResponse{}, err
 			}
 		} else {
-			searchFields = stringset.DedupeSorted(indexRef.DefaultFields)
-			semanticFields = stringset.DedupeSorted(indexRef.SemanticFields)
+			searchFields = searchableFieldsForRefs(indexRefs)
+			semanticFields = unionSemanticFields(indexRefs)
 		}
 		filterQuery = filters
 	} else {
@@ -404,12 +404,14 @@ func (s *Service) ListResources(ctx context.Context, req SearchResourcesRequest)
 		if resource == "" {
 			continue
 		}
-		byResource[resource] = SearchResource{
-			Resource:         resource,
-			DefaultFields:    stringset.DedupeSorted(ref.DefaultFields),
-			FilterableFields: stringset.DedupeSorted(ref.FilterableFields),
-			SemanticFields:   stringset.DedupeSorted(ref.SemanticFields),
+		existing, ok := byResource[resource]
+		if !ok {
+			existing = SearchResource{Resource: resource}
 		}
+		existing.DefaultFields = stringset.DedupeSorted(append(existing.DefaultFields, ref.DefaultFields...))
+		existing.FilterableFields = stringset.DedupeSorted(append(existing.FilterableFields, ref.FilterableFields...))
+		existing.SemanticFields = stringset.DedupeSorted(append(existing.SemanticFields, ref.SemanticFields...))
+		byResource[resource] = existing
 	}
 
 	keys := slices.Sorted(maps.Keys(byResource))
@@ -450,23 +452,25 @@ func (s *Service) FilterValues(ctx context.Context, req FilterValuesRequest) (Fi
 		limit = s.cfg.MaxLimit
 	}
 
-	indexRef, err := s.resolver.ResolveIndex(ctx, org, resource)
+	indexRefs, err := s.resolver.ResolveIndex(ctx, org, resource)
 	if err != nil {
 		return FilterValuesResponse{}, backendErr(ErrSearchBackend, "resolve search index", err)
 	}
 
-	allowed := fieldSet(indexRef.FilterableFields)
+	allFilterable := unionFilterableFields(indexRefs)
+	allowed := fieldSet(allFilterable)
 	if _, ok := allowed[field]; !ok {
 		return FilterValuesResponse{}, fmt.Errorf("%w: field %q is not filterable for resource %q", ErrInvalidRequest, field, resource)
 	}
 
 	filters := normalizeFilters(req.Filters)
-	if err := validateFiltersAllowed(filters, indexRef.FilterableFields); err != nil {
+	if err := validateFiltersAllowed(filters, allFilterable); err != nil {
 		return FilterValuesResponse{}, err
 	}
 
 	query := strings.TrimSpace(req.Query)
-	searchFields := stringset.DedupeSorted(indexRef.DefaultFields)
+	searchFields := searchableFieldsForRefs(indexRefs)
+	indices, _ := indexLookup(indexRefs)
 	accountFGAObjects, err := s.authorizer.ListAccessibleAccounts(ctx, org, user, "")
 	s.metrics.AddOpenFGACalls(1)
 	if err != nil {
@@ -484,7 +488,7 @@ func (s *Service) FilterValues(ctx context.Context, req FilterValuesRequest) (Fi
 outer:
 	for len(values) < limit {
 		page, err := s.searcher.Search(ctx, OpenSearchQuery{
-			Indices:           []string{indexRef.IndexName},
+			Indices:           indices,
 			Query:             query,
 			Fields:            searchFields,
 			Filters:           filters,
@@ -658,6 +662,22 @@ func searchableFieldsForRefs(refs []SearchIndexRef) []string {
 		fields = append(fields, ref.DefaultFields...)
 	}
 
+	return stringset.DedupeSorted(fields)
+}
+
+func unionFilterableFields(refs []SearchIndexRef) []string {
+	fields := make([]string, 0, len(refs)*2)
+	for _, ref := range refs {
+		fields = append(fields, ref.FilterableFields...)
+	}
+	return stringset.DedupeSorted(fields)
+}
+
+func unionSemanticFields(refs []SearchIndexRef) []string {
+	fields := make([]string, 0, len(refs)*2)
+	for _, ref := range refs {
+		fields = append(fields, ref.SemanticFields...)
+	}
 	return stringset.DedupeSorted(fields)
 }
 

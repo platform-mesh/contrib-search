@@ -30,8 +30,14 @@ type fakeResolver struct {
 	err     error
 }
 
-func (f fakeResolver) ResolveIndex(ctx context.Context, org, resource string) (SearchIndexRef, error) {
-	return f.index, f.err
+func (f fakeResolver) ResolveIndex(ctx context.Context, org, resource string) ([]SearchIndexRef, error) {
+	if len(f.indices) > 0 {
+		return f.indices, f.err
+	}
+	if f.index.IndexName != "" {
+		return []SearchIndexRef{f.index}, f.err
+	}
+	return nil, f.err
 }
 
 func (f fakeResolver) ListIndices(ctx context.Context, org string) ([]SearchIndexRef, error) {

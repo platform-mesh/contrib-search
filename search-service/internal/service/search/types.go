@@ -161,7 +161,7 @@ type AuthorizationResult struct {
 }
 
 type SearchIndexResolver interface {
-	ResolveIndex(ctx context.Context, org, resource string) (SearchIndexRef, error)
+	ResolveIndex(ctx context.Context, org, resource string) ([]SearchIndexRef, error)
 	ListIndices(ctx context.Context, org string) ([]SearchIndexRef, error)
 }
 

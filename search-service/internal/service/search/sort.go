@@ -19,10 +19,6 @@ package search
 import (
 	"fmt"
 	"strings"
-
-	"go.platform-mesh.io/search-service/internal/stringset"
-
-	"k8s.io/apimachinery/pkg/util/sets"
 )
 
 const (
@@ -59,18 +55,32 @@ func cursorSort(field, order string) string {
 // field: a lowercased keyword for strings, the field's own type otherwise.
 const sortSubfield = "sort"
 
-// resolveSortField resolves a requested sort field to its OpenSearch path. Only
-// fields the index is searched in qualify: filterable fields are keywords and
-// sort directly, default fields sort through their subfield when the schema
-// gave them a scalar type. Objects, maps and arrays of objects cannot be sorted.
-func resolveSortField(field, resource string, ref SearchIndexRef) (string, error) {
+func resolveSortFieldMulti(field, resource string, refs []SearchIndexRef) (string, error) {
 	if field == "" {
 		return "", nil
 	}
-	if sets.New(stringset.DedupeSorted(ref.FilterableFields)...).Has(field) {
+
+	allFilterable := make(map[string]struct{})
+	allDefault := make(map[string]struct{})
+	allDefaultFieldTypes := make(map[string]string)
+	for _, ref := range refs {
+		for _, f := range ref.FilterableFields {
+			allFilterable[f] = struct{}{}
+		}
+		for _, f := range ref.DefaultFields {
+			allDefault[f] = struct{}{}
+		}
+		for f, t := range ref.DefaultFieldTypes {
+			if _, exists := allDefaultFieldTypes[f]; !exists {
+				allDefaultFieldTypes[f] = t
+			}
+		}
+	}
+
+	if _, ok := allFilterable[field]; ok {
 		return "filterable_fields." + field, nil
 	}
-	if sets.New(stringset.DedupeSorted(ref.DefaultFields)...).Has(field) && ref.DefaultFieldTypes[field] != "" {
+	if _, ok := allDefault[field]; ok && allDefaultFieldTypes[field] != "" {
 		return "default_fields." + field + "." + sortSubfield, nil
 	}
 

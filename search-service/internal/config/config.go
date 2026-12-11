@@ -47,6 +47,7 @@ type SearchIndexConfig struct {
 	Group                    string
 	Version                  string
 	Resource                 string
+	Prefix                   []string
 }
 
 type SearchConfig struct {
@@ -92,6 +93,7 @@ func NewServiceConfig() *ServiceConfig {
 			Group:                    "search.platform-mesh.io",
 			Version:                  "v1alpha1",
 			Resource:                 "searchindices",
+			Prefix:                   []string{"pm-orgs"},
 		},
 		Search: SearchConfig{
 			DefaultLimit:     20,
@@ -125,6 +127,7 @@ func (c *ServiceConfig) AddFlags(fs *pflag.FlagSet) {
 	fs.StringVar(&c.SearchIndex.Group, "searchindex-group", c.SearchIndex.Group, "SearchIndex API group")
 	fs.StringVar(&c.SearchIndex.Version, "searchindex-version", c.SearchIndex.Version, "SearchIndex API version")
 	fs.StringVar(&c.SearchIndex.Resource, "searchindex-resource", c.SearchIndex.Resource, "SearchIndex API resource plural")
+	fs.StringSliceVar(&c.SearchIndex.Prefix, "searchindex-prefix", c.SearchIndex.Prefix, "SearchIndex prefix")
 
 	fs.IntVar(&c.BatchSize, "batch-size", c.BatchSize, "Batch size for Authorization requests")
 	fs.IntVar(&c.Search.DefaultLimit, "search-default-limit", c.Search.DefaultLimit, "Default search result limit")

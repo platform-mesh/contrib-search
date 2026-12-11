@@ -111,15 +111,18 @@ func TestResolveIndexByResource(t *testing.T) {
 	defer server.Close()
 
 	resolver := newTestResolver(t, server.URL)
-	ref, err := resolver.ResolveIndex(context.Background(), "acme", "accounts")
+	refs, err := resolver.ResolveIndex(context.Background(), "acme", "accounts")
 	if err != nil {
 		t.Fatalf("ResolveIndex returned error: %v", err)
 	}
-	if ref.IndexName != "pm-cluster-123-accounts" {
-		t.Fatalf("unexpected index name: %s", ref.IndexName)
+	if len(refs) != 1 {
+		t.Fatalf("expected 1 ref, got %d", len(refs))
 	}
-	if ref.Resource != "accounts" {
-		t.Fatalf("unexpected resource: %s", ref.Resource)
+	if refs[0].IndexName != "pm-cluster-123-accounts" {
+		t.Fatalf("unexpected index name: %s", refs[0].IndexName)
+	}
+	if refs[0].Resource != "accounts" {
+		t.Fatalf("unexpected resource: %s", refs[0].Resource)
 	}
 }
 
@@ -162,7 +165,7 @@ func TestListIndicesFallsBackToOrgWorkspace(t *testing.T) {
 	}
 }
 
-func TestListIndicesReturnsErrorWhenResourceIsAmbiguous(t *testing.T) {
+func TestListIndicesReturnsMultipleIndexesPerResource(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/clusters/root:orgs/apis/tenancy.kcp.io/v1alpha1/workspaces/acme":
@@ -171,7 +174,7 @@ func TestListIndicesReturnsErrorWhenResourceIsAmbiguous(t *testing.T) {
 			writeJSON(t, w, searchIndexListPayload(map[string]any{
 				"items": []map[string]any{
 					{
-						"metadata": map[string]any{"name": "pm-cluster-123-accounts"},
+						"metadata": map[string]any{"name": "pm-cluster-123-accounts-a"},
 						"spec": map[string]any{
 							"indexPrefix":           "pm",
 							"organizationClusterID": "cluster-123",
@@ -179,7 +182,7 @@ func TestListIndicesReturnsErrorWhenResourceIsAmbiguous(t *testing.T) {
 						"status": map[string]any{"indexName": "pm-cluster-123-accounts-a"},
 					},
 					{
-						"metadata": map[string]any{"name": "pm-cluster-123-accounts"},
+						"metadata": map[string]any{"name": "pm-cluster-123-accounts-b"},
 						"spec": map[string]any{
 							"indexPrefix":           "pm",
 							"organizationClusterID": "cluster-123",
@@ -195,8 +198,12 @@ func TestListIndicesReturnsErrorWhenResourceIsAmbiguous(t *testing.T) {
 	defer server.Close()
 
 	resolver := newTestResolver(t, server.URL)
-	if _, err := resolver.ListIndices(context.Background(), "acme"); err == nil {
-		t.Fatalf("expected ambiguous resource error")
+	refs, err := resolver.ListIndices(context.Background(), "acme")
+	if err != nil {
+		t.Fatalf("ListIndices returned error: %v", err)
+	}
+	if len(refs) != 2 {
+		t.Fatalf("expected 2 refs, got %d", len(refs))
 	}
 }
 
@@ -209,6 +216,7 @@ func newTestResolver(t *testing.T, base string) *SearchIndexResolver {
 		Group:            "search.platform-mesh.io",
 		Version:          "v1alpha1",
 		Resource:         "searchindexes",
+		Prefix:           []string{"pm", "pm-orgs"},
 	}, nil)
 	if err != nil {
 		t.Fatalf("create resolver: %v", err)
