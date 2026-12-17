@@ -82,13 +82,18 @@ var serverCmd = &cobra.Command{
 		if err != nil {
 			log.Fatal().Err(err).Msg("failed to create OpenFGA client")
 		}
+		gvr := fmt.Sprintf("%s/%s/%s",
+			serviceCfg.SearchIndex.Group,
+			serviceCfg.SearchIndex.Version,
+			serviceCfg.SearchIndex.Resource,
+		)
 		log.Info().
 			Str("openSearchURL", serviceCfg.OpenSearch.URL).
 			Str("openFGAGRPCAddr", serviceCfg.OpenFGA.GRPCAddr).
 			Str("userClaim", serviceCfg.UserClaim).
 			Str("searchIndexWorkspacePath", serviceCfg.SearchIndex.WorkspacePath).
 			Str("searchIndexOrgWorkspacePath", serviceCfg.SearchIndex.OrgWorkspacePath).
-			Str("searchIndexGVR", fmt.Sprintf("%s/%s/%s", serviceCfg.SearchIndex.Group, serviceCfg.SearchIndex.Version, serviceCfg.SearchIndex.Resource)).
+			Str("searchIndexGVR", gvr).
 			Msg("search service backend configuration")
 
 		metrics := observability.NewMetrics()
@@ -107,7 +112,12 @@ var serverCmd = &cobra.Command{
 		)
 
 		mws := cmw.CreateMiddleware(log, true)
-		orgCtxMW := lmw.NewOrgContextMiddleware(orgValidator, defaultCfg.IsLocal, serviceCfg.LocalDevelopmentOrg, serviceCfg.UserClaim)
+		orgCtxMW := lmw.NewOrgContextMiddleware(
+			orgValidator,
+			defaultCfg.IsLocal,
+			serviceCfg.LocalDevelopmentOrg,
+			serviceCfg.UserClaim,
+		)
 		mws = append(mws, orgCtxMW.SetRequestContext())
 
 		r := router.CreateRouter(svc, mws)

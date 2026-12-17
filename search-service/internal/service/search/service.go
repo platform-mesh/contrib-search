@@ -104,31 +104,98 @@ func (s *Service) Search(ctx context.Context, req SearchRequest) (SearchResponse
 
 	log := logger.LoadLoggerFromContext(ctx)
 
+	params, err := s.validateSearchRequest(req, log)
+	if err != nil {
+		return SearchResponse{}, err
+	}
+
+	accountFGAObjects, err := s.authorizer.ListAccessibleAccounts(ctx, params.org, params.user, params.fgaRole)
+	s.metrics.AddOpenFGACalls(1)
+	if err != nil {
+		if params.fgaRole != "" && errors.Is(err, ErrFGARelationNotFound) {
+			return SearchResponse{}, fmt.Errorf(
+				"%w: relation %q is not defined in the OpenFGA account schema",
+				ErrInvalidRequest,
+				params.fgaRole,
+			)
+		}
+		log.Error().
+			Err(err).
+			Str("organization", params.org).
+			Str("queryHash", params.qHash).
+			Msg("failed to list accessible accounts with OpenFGA")
+		return SearchResponse{}, backendErr(ErrAuthzBackend, "list accessible accounts", err)
+	}
+	if len(accountFGAObjects) == 0 {
+		if params.pageMode {
+			zero := 0
+			return SearchResponse{Results: []SearchHit{}, TotalCount: &zero}, nil
+		}
+		return SearchResponse{Results: []SearchHit{}}, nil
+	}
+
+	idx, err := s.resolveIndices(ctx, log, req, params)
+	if err != nil {
+		return SearchResponse{}, err
+	}
+
+	log.Debug().
+		Str("organization", params.org).
+		Str("queryHash", params.qHash).
+		Int("limit", params.limit).
+		Int("indexCount", len(idx.indices)).
+		Str("resource", params.resource).
+		Msg("starting search")
+
+	return s.paginateAndAuthorize(ctx, log, params, idx, accountFGAObjects)
+}
+
+type searchParams struct {
+	query        string
+	org          string
+	user         string
+	resource     string
+	filters      map[string][]string
+	fgaRole      string
+	sortField    string
+	sortOrder    string
+	limit        int
+	pageMode     bool
+	resultOffset int
+	searchAfter  []any
+	qHash        string
+	fHash        string
+	fieldHash    string
+	sort         string
+	fields       []string
+}
+
+func (s *Service) validateSearchRequest(req SearchRequest, log *logger.Logger) (searchParams, error) {
 	query := strings.TrimSpace(req.Query)
 	if query == "" {
 		query = "*"
 	}
 	org := strings.TrimSpace(req.Organization)
 	if org == "" {
-		return SearchResponse{}, fmt.Errorf("%w: organization is required", ErrInvalidRequest)
+		return searchParams{}, fmt.Errorf("%w: organization is required", ErrInvalidRequest)
 	}
 	user := strings.TrimSpace(req.User)
 	if user == "" {
-		return SearchResponse{}, fmt.Errorf("%w: user is required", ErrInvalidRequest)
+		return searchParams{}, fmt.Errorf("%w: user is required", ErrInvalidRequest)
 	}
 
 	resource := strings.TrimSpace(req.Resource)
 	filters := normalizeFilters(req.Filters)
 	fgaRole := strings.TrimSpace(req.FGARole)
 	if resource == "" && len(filters) > 0 {
-		return SearchResponse{}, fmt.Errorf("%w: filters require a resource", ErrInvalidRequest)
+		return searchParams{}, fmt.Errorf("%w: filters require a resource", ErrInvalidRequest)
 	}
 	sortField, sortOrder, err := normalizeSort(req.SortField, req.Ascending)
 	if err != nil {
-		return SearchResponse{}, err
+		return searchParams{}, err
 	}
 	if resource == "" && sortField != "" {
-		return SearchResponse{}, fmt.Errorf("%w: sort requires a resource", ErrInvalidRequest)
+		return searchParams{}, fmt.Errorf("%w: sort requires a resource", ErrInvalidRequest)
 	}
 
 	limit := req.Limit
@@ -143,7 +210,7 @@ func (s *Service) Search(ctx context.Context, req SearchRequest) (SearchResponse
 	resultOffset := 0
 	if req.Cursor == "" {
 		if req.Page < 0 {
-			return SearchResponse{}, fmt.Errorf("%w: page must not be negative", ErrInvalidRequest)
+			return searchParams{}, fmt.Errorf("%w: page must not be negative", ErrInvalidRequest)
 		}
 		if req.Page > 1 {
 			maxPage := s.cfg.MaxScannedHits / limit
@@ -151,7 +218,7 @@ func (s *Service) Search(ctx context.Context, req SearchRequest) (SearchResponse
 				maxPage = 1
 			}
 			if req.Page > maxPage {
-				return SearchResponse{}, fmt.Errorf(
+				return searchParams{}, fmt.Errorf(
 					"%w: page exceeds the maximum of %d for limit %d",
 					ErrInvalidRequest,
 					maxPage,
@@ -170,129 +237,135 @@ func (s *Service) Search(ctx context.Context, req SearchRequest) (SearchResponse
 	if req.Cursor != "" {
 		decoded, err := DecodeCursor(req.Cursor)
 		if err != nil {
-			return SearchResponse{}, err
+			return searchParams{}, err
 		}
 		if err := ValidateCursor(decoded, org, qHash, resource, fHash, fieldHash, sort, limit); err != nil {
 			log.Error().Err(err).Str("cursor", req.Cursor).Msg("invalid cursor")
-			return SearchResponse{}, err
+			return searchParams{}, err
 		}
 		searchAfter = decoded.SearchAfter
 	}
 
-	accountFGAObjects, err := s.authorizer.ListAccessibleAccounts(ctx, org, user, fgaRole)
-	s.metrics.AddOpenFGACalls(1)
-	if err != nil {
-		if fgaRole != "" && errors.Is(err, ErrFGARelationNotFound) {
-			return SearchResponse{}, fmt.Errorf(
-				"%w: relation %q is not defined in the OpenFGA account schema",
-				ErrInvalidRequest,
-				fgaRole,
-			)
-		}
-		log.Error().
-			Err(err).
-			Str("organization", org).
-			Str("queryHash", qHash).
-			Msg("failed to list accessible accounts with OpenFGA")
-		return SearchResponse{}, backendErr(ErrAuthzBackend, "list accessible accounts", err)
-	}
-	if len(accountFGAObjects) == 0 {
-		if pageMode {
-			zero := 0
-			return SearchResponse{Results: []SearchHit{}, TotalCount: &zero}, nil
-		}
-		return SearchResponse{Results: []SearchHit{}}, nil
-	}
+	return searchParams{
+		query:        query,
+		org:          org,
+		user:         user,
+		resource:     resource,
+		filters:      filters,
+		fgaRole:      fgaRole,
+		sortField:    sortField,
+		sortOrder:    sortOrder,
+		limit:        limit,
+		pageMode:     pageMode,
+		resultOffset: resultOffset,
+		searchAfter:  searchAfter,
+		qHash:        qHash,
+		fHash:        fHash,
+		fieldHash:    fieldHash,
+		sort:         sort,
+		fields:       req.Fields,
+	}, nil
+}
 
-	var (
-		indices                []string
-		resourceByIndex        map[string]string
-		searchFields           []string
-		exactFields            []string
-		semanticFields         []string
-		filterableSearchFields []string
-		filterQuery            map[string][]string
-		indexSortField         string
-	)
+type indexResolution struct {
+	indices                []string
+	resourceByIndex        map[string]string
+	searchFields           []string
+	exactFields            []string
+	semanticFields         []string
+	filterableSearchFields []string
+	filterQuery            map[string][]string
+	indexSortField         string
+}
 
-	if resource != "" {
-		indexRefs, err := s.resolver.ResolveIndex(ctx, org, resource)
+func (s *Service) resolveIndices(
+	ctx context.Context,
+	log *logger.Logger,
+	req SearchRequest,
+	params searchParams,
+) (indexResolution, error) {
+	var res indexResolution
+
+	if params.resource != "" {
+		indexRefs, err := s.resolver.ResolveIndex(ctx, params.org, params.resource)
 		if err != nil {
-			log.Error().Err(err).Str("org", org).Str("resource", resource).Msg("failed to resolve search index")
-			return SearchResponse{}, backendErr(ErrSearchBackend, "resolve search index", err)
+			log.Error().Err(err).Str("org", params.org).Str("resource", params.resource).Msg("failed to resolve search index")
+			return res, backendErr(ErrSearchBackend, "resolve search index", err)
 		}
 
 		allFilterable := unionFilterableFields(indexRefs)
-		if err := validateFiltersAllowed(filters, allFilterable); err != nil {
-			return SearchResponse{}, err
+		if err := validateFiltersAllowed(params.filters, allFilterable); err != nil {
+			return res, err
 		}
-		indexSortField, err = resolveSortFieldMulti(sortField, resource, indexRefs)
+		res.indexSortField, err = resolveSortFieldMulti(params.sortField, params.resource, indexRefs)
 		if err != nil {
-			return SearchResponse{}, err
+			return res, err
 		}
 
-		indices, resourceByIndex = indexLookup(indexRefs)
+		res.indices, res.resourceByIndex = indexLookup(indexRefs)
 		if len(req.Fields) > 0 {
-			exactFields, semanticFields, filterableSearchFields, err = dispatchFieldsMultiIndex(req.Fields, indexRefs)
+			res.exactFields, res.semanticFields, res.filterableSearchFields, err = dispatchFieldsMultiIndex(req.Fields, indexRefs)
 			if err != nil {
-				return SearchResponse{}, err
+				return res, err
 			}
 		} else {
-			searchFields = searchableFieldsForRefs(indexRefs)
-			semanticFields = unionSemanticFields(indexRefs)
+			res.searchFields = searchableFieldsForRefs(indexRefs)
+			res.semanticFields = unionSemanticFields(indexRefs)
 		}
-		filterQuery = filters
+		res.filterQuery = params.filters
 	} else {
-		indexRefs, err := s.resolver.ListIndices(ctx, org)
+		indexRefs, err := s.resolver.ListIndices(ctx, params.org)
 		if err != nil {
-			log.Error().Err(err).Str("org", org).Msg("failed to list search indices")
-			return SearchResponse{}, backendErr(ErrSearchBackend, "list search indices", err)
+			log.Error().Err(err).Str("org", params.org).Msg("failed to list search indices")
+			return res, backendErr(ErrSearchBackend, "list search indices", err)
 		}
 
-		indices, resourceByIndex = indexLookup(indexRefs)
-		if len(indices) == 0 {
-			return SearchResponse{}, fmt.Errorf("%w: org %q", ErrIndexUnavailable, org)
+		res.indices, res.resourceByIndex = indexLookup(indexRefs)
+		if len(res.indices) == 0 {
+			return res, fmt.Errorf("%w: org %q", ErrIndexUnavailable, params.org)
 		}
 		if len(req.Fields) > 0 {
-			exactFields, semanticFields, filterableSearchFields, err = dispatchFieldsMultiIndex(req.Fields, indexRefs)
+			res.exactFields, res.semanticFields, res.filterableSearchFields, err = dispatchFieldsMultiIndex(req.Fields, indexRefs)
 			if err != nil {
-				return SearchResponse{}, err
+				return res, err
 			}
 		} else {
-			searchFields = searchableFieldsForRefs(indexRefs)
+			res.searchFields = searchableFieldsForRefs(indexRefs)
 		}
 	}
+	return res, nil
+}
 
-	log.Debug().
-		Str("organization", org).
-		Str("queryHash", qHash).
-		Int("limit", limit).
-		Int("indexCount", len(indices)).
-		Str("resource", resource).
-		Msg("starting search")
-
-	results := make([]SearchHit, 0, limit)
+func (s *Service) paginateAndAuthorize(
+	ctx context.Context,
+	log *logger.Logger,
+	params searchParams,
+	idx indexResolution,
+	accountFGAObjects []string,
+) (SearchResponse, error) {
+	results := make([]SearchHit, 0, params.limit)
 	var nextSearchAfter []any
 	var totalScanned int
 	var authorizedHits int
 	var totalCount int
 	var exhausted bool
+	searchAfter := params.searchAfter
 
 outer:
-	for len(results) < limit {
+	for len(results) < params.limit {
 		page, err := s.searcher.Search(ctx, OpenSearchQuery{
-			Indices:                indices,
-			Query:                  query,
-			Fields:                 searchFields,
-			ExactFields:            exactFields,
-			SemanticFields:         semanticFields,
-			FilterableSearchFields: filterableSearchFields,
-			Filters:                filterQuery,
+			Indices:                idx.indices,
+			Query:                  params.query,
+			Fields:                 idx.searchFields,
+			ExactFields:            idx.exactFields,
+			SemanticFields:         idx.semanticFields,
+			FilterableSearchFields: idx.filterableSearchFields,
+			Filters:                idx.filterQuery,
 			AccountFGAObjects:      accountFGAObjects,
 			Size:                   s.cfg.FetchBatchSize,
 			SearchAfter:            searchAfter,
-			SortField:              indexSortField,
-			SortOrder:              sortOrder,
+			SortField:              idx.indexSortField,
+			SortOrder:              params.sortOrder,
 			SemanticMinScore:       s.cfg.SemanticMinScore,
 		})
 		s.metrics.AddOpenSearchCalls(1)
@@ -308,17 +381,17 @@ outer:
 		totalCount = page.TotalCount
 
 		authz, err := s.authorizer.FilterAuthorized(ctx, AuthorizationRequest{
-			Organization: org,
-			User:         user,
+			Organization: params.org,
+			User:         params.user,
 			Relation:     "get",
 			Hits:         page.Hits,
 		})
 		if err != nil {
 			log.Error().
 				Err(err).
-				Str("organization", org).
-				Str("queryHash", qHash).
-				Str("resource", resource).
+				Str("organization", params.org).
+				Str("queryHash", params.qHash).
+				Str("resource", params.resource).
 				Int("scannedHits", totalScanned).
 				Msg("failed to authorize search hits with OpenFGA")
 			return SearchResponse{}, backendErr(ErrAuthzBackend, "filter authorization", err)
@@ -336,16 +409,16 @@ outer:
 			nextSearchAfter = hit.Sort
 
 			if i >= len(authz.Allowed) || !authz.Allowed[i] {
-				log.Warn().Str("organization", org).Str("queryHash", qHash).Str("resource", resource).Int("hitIndex", i).Msg("skipping unauthorized search hit")
+				log.Warn().Str("organization", params.org).Str("queryHash", params.qHash).Str("resource", params.resource).Int("hitIndex", i).Msg("skipping unauthorized search hit")
 				continue
 			}
 			authorizedHits++
-			if authorizedHits <= resultOffset {
+			if authorizedHits <= params.resultOffset {
 				continue
 			}
 
-			results = append(results, mapHit(hit, resolveHitResource(hit, resource, resourceByIndex)))
-			if len(results) == limit {
+			results = append(results, mapHit(hit, resolveHitResource(hit, params.resource, idx.resourceByIndex)))
+			if len(results) == params.limit {
 				break outer
 			}
 		}
@@ -356,7 +429,7 @@ outer:
 		}
 		searchAfter = page.Hits[len(page.Hits)-1].Sort
 	}
-	if pageMode {
+	if params.pageMode {
 		return SearchResponse{
 			Results:    results,
 			TotalCount: &totalCount,
@@ -367,13 +440,13 @@ outer:
 	if !exhausted && len(nextSearchAfter) > 0 {
 		cursor, err := EncodeCursor(CursorState{
 			Version:     cursorVersion,
-			Org:         org,
-			QueryHash:   qHash,
-			Resource:    resource,
-			FiltersHash: fHash,
-			FieldsHash:  fieldHash,
-			Sort:        sort,
-			Limit:       limit,
+			Org:         params.org,
+			QueryHash:   params.qHash,
+			Resource:    params.resource,
+			FiltersHash: params.fHash,
+			FieldsHash:  params.fieldHash,
+			Sort:        params.sort,
+			Limit:       params.limit,
 			SearchAfter: nextSearchAfter,
 		})
 		if err != nil {

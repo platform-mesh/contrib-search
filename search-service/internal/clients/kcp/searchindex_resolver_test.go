@@ -33,7 +33,7 @@ func TestListIndicesBuildsResourceDescriptors(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/clusters/root:orgs/apis/tenancy.kcp.io/v1alpha1/workspaces/acme":
-			writeJSON(t, w, workspacePayload("acme", "cluster-123"))
+			writeJSON(t, w, workspacePayload())
 		case "/clusters/root:providers:search/apis/search.platform-mesh.io/v1alpha1/searchindexes":
 			writeJSON(t, w, searchIndexListPayload(map[string]any{
 				"items": []map[string]any{
@@ -90,7 +90,7 @@ func TestResolveIndexByResource(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/clusters/root:orgs/apis/tenancy.kcp.io/v1alpha1/workspaces/acme":
-			writeJSON(t, w, workspacePayload("acme", "cluster-123"))
+			writeJSON(t, w, workspacePayload())
 		case "/clusters/root:providers:search/apis/search.platform-mesh.io/v1alpha1/searchindexes":
 			writeJSON(t, w, searchIndexListPayload(map[string]any{
 				"items": []map[string]any{
@@ -130,7 +130,7 @@ func TestListIndicesFallsBackToOrgWorkspace(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/clusters/root:orgs/apis/tenancy.kcp.io/v1alpha1/workspaces/acme":
-			writeJSON(t, w, workspacePayload("acme", "cluster-123"))
+			writeJSON(t, w, workspacePayload())
 		case "/clusters/root:providers:search/apis/search.platform-mesh.io/v1alpha1/searchindexes":
 			writeJSON(t, w, searchIndexListPayload(map[string]any{"items": []map[string]any{}}))
 		case "/clusters/root:orgs/apis/search.platform-mesh.io/v1alpha1/searchindexes":
@@ -169,7 +169,7 @@ func TestListIndicesReturnsMultipleIndexesPerResource(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/clusters/root:orgs/apis/tenancy.kcp.io/v1alpha1/workspaces/acme":
-			writeJSON(t, w, workspacePayload("acme", "cluster-123"))
+			writeJSON(t, w, workspacePayload())
 		case "/clusters/root:providers:search/apis/search.platform-mesh.io/v1alpha1/searchindexes":
 			writeJSON(t, w, searchIndexListPayload(map[string]any{
 				"items": []map[string]any{
@@ -233,15 +233,15 @@ func writeJSON(t *testing.T, w http.ResponseWriter, payload any) {
 	}
 }
 
-func workspacePayload(name, clusterID string) map[string]any {
+func workspacePayload() map[string]any {
 	return map[string]any{
 		"apiVersion": "tenancy.kcp.io/v1alpha1",
 		"kind":       "Workspace",
 		"metadata": map[string]any{
-			"name": name,
+			"name": "acme",
 		},
 		"spec": map[string]any{
-			"cluster": clusterID,
+			"cluster": "cluster-123",
 		},
 	}
 }
