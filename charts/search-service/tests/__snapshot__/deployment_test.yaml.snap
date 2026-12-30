@@ -49,6 +49,7 @@ service matches the snapshot:
                 - --port=8080
                 - --log-level=info
                 - --user-claim=email
+                - --feature-disable-keycloak=false
                 - --kubeconfig=/api-kubeconfig/kubeconfig
                 - --is-local=true
                 - --local-development-org=sap

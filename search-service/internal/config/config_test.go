@@ -22,6 +22,30 @@ import (
 	"github.com/spf13/pflag"
 )
 
+func TestFeatureDisableKeycloakConfiguration(t *testing.T) {
+	for _, tc := range []struct {
+		name                 string
+		args                 []string
+		wantKeycloakDisabled bool
+	}{
+		{name: "keycloak_enabled_by_default"},
+		{name: "keycloak_disabled_external_oidc", args: []string{"--feature-disable-keycloak"}, wantKeycloakDisabled: true},
+		{name: "keycloak_enabled_explicitly", args: []string{"--feature-disable-keycloak=false"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := NewServiceConfig()
+			flags := pflag.NewFlagSet("test", pflag.ContinueOnError)
+			cfg.AddFlags(flags)
+			if err := flags.Parse(tc.args); err != nil {
+				t.Fatal(err)
+			}
+			if cfg.FeatureDisableKeycloak != tc.wantKeycloakDisabled {
+				t.Fatalf("FeatureDisableKeycloak=%v, want %v", cfg.FeatureDisableKeycloak, tc.wantKeycloakDisabled)
+			}
+		})
+	}
+}
+
 func TestUserClaimConfiguration(t *testing.T) {
 	cfg := NewServiceConfig()
 	if cfg.UserClaim != "email" {

@@ -67,6 +67,8 @@ type ServiceConfig struct {
 	OpenFGA             OpenFGAConfig
 	SearchIndex         SearchIndexConfig
 	Search              SearchConfig
+
+	FeatureDisableKeycloak bool
 }
 
 func NewServiceConfig() *ServiceConfig {
@@ -107,6 +109,7 @@ func NewServiceConfig() *ServiceConfig {
 }
 
 func (c *ServiceConfig) AddFlags(fs *pflag.FlagSet) {
+	fs.BoolVar(&c.FeatureDisableKeycloak, "feature-disable-keycloak", c.FeatureDisableKeycloak, "Use external OIDC without Keycloak realm metadata; KCP must already trust the provider")
 	fs.IntVar(&c.Port, "port", c.Port, "Set the service port")
 	fs.StringVar(&c.LocalDevelopmentOrg, "local-development-org", c.LocalDevelopmentOrg, "Organization to use when request host is localhost")
 	fs.StringVar(&c.UserClaim, "user-claim", c.UserClaim, "Set the ID token claim used as the OpenFGA user")

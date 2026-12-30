@@ -25,6 +25,9 @@ logLevel: info
 # -- JWT claim used as the OpenFGA user. Must match the Security Operator setting.
 userClaim: email
 
+# -- Use external OIDC without Keycloak realm metadata. KCP must already trust the provider.
+featureDisableKeycloak: false
+
 service:
   port: 8080
 

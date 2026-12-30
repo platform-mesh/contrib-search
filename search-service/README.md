@@ -26,6 +26,19 @@ The service is organization-aware and derives org context from the request host.
 
 ## API
 
+### External OIDC without Keycloak realm metadata
+
+Set `--feature-disable-keycloak=true` to accept tokens without Keycloak realm metadata. In Helm, set
+`featureDisableKeycloak: true` (default: `false`). With the flag set to false, the service requires the
+`/realms/<realm>` issuer format and stores the realm as tenant metadata. With the flag
+set to true, tenant metadata stays empty; organization selection still uses the request host
+or the existing local-development configuration.
+
+KCP must already trust the external provider at the configured TokenReview workspace.
+The switch does not configure issuer or audience trust: non-local requests still require
+successful KCP TokenReview, and OpenFGA still filters results using the configured user
+claim. It does not establish per-organization issuer isolation.
+
 ### Search endpoint
 
 `GET /rest/v1/search?q=<query>&mode=<lexical|semantic>&limit=<n>&page=<n>&cursor=<opaque>&resource=<plural>&resources=<plural,...>&filter.<field>=<value>&filter.fga_role=<relation>&sort=<field>&order=<asc|desc>`
@@ -264,7 +277,7 @@ go test ./...
 ## Security Notes
 
 - With `--is-local=false`, every search API request requires a valid bearer JWT. Missing, malformed, expired, or otherwise invalid tokens return `401 Unauthorized`.
-- JWT signature and standard claims validation is delegated to the target organization's kcp authentication configuration. A kcp `403 Forbidden` response still proves that authentication succeeded; result authorization remains enforced by OpenFGA.
+- JWT signature and standard claims validation is delegated to KCP TokenReview at `--searchindex-token-review-workspace-path` (default: `root:orgs`); result authorization remains enforced by OpenFGA.
 - The service uses the exact JWT claim configured by `--user-claim` as the OpenFGA user and rejects requests when that claim is missing, blank, or not a string.
 - `--user-claim` must match the Security Operator setting so Search and Kubernetes authorization identify the caller consistently.
 - With `--is-local=true`, the service only parses JWT claims and intentionally skips kcp validation. Never enable this mode in production.
